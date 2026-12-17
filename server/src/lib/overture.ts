@@ -3,14 +3,18 @@
 // ingest script and the nearby-v2 route share one tested core.
 //
 // Overture's place schema (theme=places, type=place) as emitted by the
-// `overturemaps` CLI in GeoJSON form (verified against the 2026-07
+// `overturemaps` CLI in GeoJSON form (verified against the 2026-12-16
 // release — shapes drift between releases, check a real line before
 // assuming):
 //   feature.id                         → GERS id (TOP LEVEL, not in properties!)
 //   feature.geometry.coordinates       → [lng, lat]
 //   feature.properties.names.primary   → display name
-//   feature.properties.categories.primary    → taxonomy slug
-//   feature.properties.categories.alternate  → string[] | null extra slugs
+//   feature.properties.taxonomy.primary      → most specific slug
+//   feature.properties.taxonomy.alternates   → string[] | null extra slugs
+//   feature.properties.categories            → REMOVED in 2026-09-23; read
+//     only as a fallback for files from older releases
+//   feature.properties.operating_status      → open | temporarily_closed |
+//     permanently_closed | null
 //   feature.properties.taxonomy.hierarchy    → string[] root-first path,
 //     e.g. ["food_and_drink","casual_eatery","bakery"]. Dining roots at
 //     food_and_drink; grocery/supermarket root at "shopping" — so the
@@ -69,6 +73,36 @@ export function cuisineLabel(slug: string | null | undefined): string | null {
     .join(' ');
 }
 
+// ── Cuisine search slugs ─────────────────────────────────────────
+
+// The cuisine dropdown (src/utils/cuisineTypes.js) sends Google place
+// types. Most match Overture's slugs; these don't, and without a
+// mapping the search silently returns nothing. Includes pre-2026-09
+// slugs so rows from older releases keep matching until refreshed.
+const CUISINE_ALIASES: Record<string, string[]> = {
+  bar_and_grill:          ['bar_and_grill_restaurant'],
+  breakfast_restaurant:   ['breakfast_and_brunch_restaurant'],
+  brunch_restaurant:      ['breakfast_and_brunch_restaurant'],
+  deli:                   ['delicatessen'],
+  dessert_restaurant:     ['dessert_shop', 'desserts'],
+  fine_dining_restaurant: ['haute_cuisine_restaurant'],
+  hamburger_restaurant:   ['burger_restaurant'],
+  ice_cream_shop:         ['ice_cream_and_frozen_yoghurt'],
+  ramen_restaurant:       ['noodles_restaurant'],
+  steak_house:            ['steakhouse'],
+};
+
+export function cuisineSearchSlugs(cuisineType: string): string[] {
+  const aliases = Object.prototype.hasOwnProperty.call(CUISINE_ALIASES, cuisineType)
+    ? CUISINE_ALIASES[cuisineType]
+    : [];
+  return [cuisineType, ...aliases];
+}
+
+// Parent categories too broad to search by: Overture files Italian, and
+// therefore every pizza place, under Mediterranean.
+const BROAD_PARENTS = new Set(['mediterranean_restaurant']);
+
 // ── Feature transform ────────────────────────────────────────────
 
 export interface OpenPlaceRow {
@@ -101,7 +135,8 @@ export function transformOvertureFeature(feature: unknown): OpenPlaceRow | null 
       id?: unknown;
       names?: { primary?: unknown };
       categories?: { primary?: unknown; alternate?: unknown };
-      taxonomy?: { hierarchy?: unknown };
+      taxonomy?: { primary?: unknown; hierarchy?: unknown; alternates?: unknown };
+      operating_status?: unknown;
       addresses?: Array<{ freeform?: unknown; locality?: unknown; region?: unknown; postcode?: unknown }>;
       phones?: unknown[];
       websites?: unknown[];
@@ -111,6 +146,13 @@ export function transformOvertureFeature(feature: unknown): OpenPlaceRow | null 
 
   const props = f?.properties;
   if (!props) return null;
+
+  // Checked explicitly because the schema docs' promise that closed
+  // places get confidence 0 doesn't hold in real data, so the search
+  // route's confidence floor wouldn't hide them.
+  if (props.operating_status === 'permanently_closed' || props.operating_status === 'temporarily_closed') {
+    return null;
+  }
 
   // NUL bytes (\u0000) are legal in JSON strings but categorically
   // rejected by Postgres TEXT — one poisoned row killed entire metro
@@ -137,13 +179,25 @@ export function transformOvertureFeature(feature: unknown): OpenPlaceRow | null 
   const lat = typeof coords?.[1] === 'number' ? coords[1] : null;
   if (lat === null || lng === null || lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
 
-  const primary = typeof props.categories?.primary === 'string' ? props.categories.primary : null;
-  const hierarchy = Array.isArray(props.taxonomy?.hierarchy) ? props.taxonomy?.hierarchy : null;
+  const slugs = (v: unknown): string[] =>
+    (Array.isArray(v) ? v : []).map((c) => str(c, 64)).filter((c): c is string => c !== null);
+
+  const hierarchy = slugs(props.taxonomy?.hierarchy);
+  const primary = str(props.taxonomy?.primary, 64)
+    ?? str(props.categories?.primary, 64)
+    ?? hierarchy[hierarchy.length - 1]
+    ?? null;
   if (!isFoodPlace(hierarchy, primary)) return null;
 
-  const alternates = Array.isArray(props.categories?.alternate)
-    ? (props.categories?.alternate as unknown[]).filter((c): c is string => typeof c === 'string').slice(0, 10)
-    : [];
+  // Parents are stored next to the alternates so a broad cuisine search
+  // finds specific places (Japanese → sushi). The root is on every row,
+  // so it's skipped.
+  const parents = hierarchy.slice(1).filter((c) => !BROAD_PARENTS.has(c));
+  const categories = [...new Set([
+    ...slugs(props.taxonomy?.alternates),
+    ...slugs(props.categories?.alternate),
+    ...parents,
+  ])].filter((c) => c !== primary).slice(0, 10);
 
   const addr = Array.isArray(props.addresses) ? props.addresses[0] : undefined;
 
@@ -152,11 +206,12 @@ export function transformOvertureFeature(feature: unknown): OpenPlaceRow | null 
     sourceId,
     name,
     categoryPrimary: primary,
-    categories: alternates,
+    categories,
     lat, lng,
     address: str(addr?.freeform, 300),
     locality: str(addr?.locality, 100),
-    region: str(addr?.region, 50),
+    // Newer releases send ISO 3166-2 ("US-OR"); keep the bare "OR" form.
+    region: str(addr?.region, 50)?.replace(/^[A-Z]{2}-/, '') ?? null,
     postcode: str(addr?.postcode, 20),
     phone: str(props.phones?.[0], 40),
     website: str(props.websites?.[0], 500),

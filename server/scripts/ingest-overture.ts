@@ -200,7 +200,12 @@ async function main(): Promise<void> {
   // Prune AFTER the full ingest so the region is never partially
   // empty: every surviving place got a fresh ingestedAt above; rows
   // in the bbox still carrying an older stamp weren't in this release.
-  if (pruneBbox) {
+  if (pruneBbox && kept === 0) {
+    // Nothing recognised means a bad download or another Overture schema
+    // change, not a region with no restaurants. Pruning would empty it.
+    console.error('Refusing to prune: no food places found in the input file. Existing rows left untouched.');
+    process.exitCode = 1;
+  } else if (pruneBbox) {
     const { count } = await prisma.openPlace.deleteMany({
       where: {
         source: 'overture',

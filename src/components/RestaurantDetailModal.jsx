@@ -248,8 +248,13 @@ const RestaurantDetailModal = ({
     // refresh call — each endpoint no-ops cheaply on rows outside its
     // domain, so we don't need the row's identity fields client-side.
     api.restaurants.enrich(numId)
-      .then(({ enriched, restaurant }) => {
-        if (cancelled || !enriched || !restaurant) return;
+      .then(({ restaurant }) => {
+        // Dispatch whenever a restaurant comes back — NOT gated on
+        // `enriched`. A row enriched in an earlier session returns
+        // `reason: 'fresh'` with enriched:false, but its restaurant
+        // payload still carries the rating/photos redux may be
+        // missing (e.g. after a materialize that predates this fix).
+        if (cancelled || !restaurant) return;
         dispatch(updateCustomRestaurant({
           id: String(restaurant.id),
           data: {
