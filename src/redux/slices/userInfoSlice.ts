@@ -1,7 +1,7 @@
 import { createSlice, createAsyncThunk, type PayloadAction } from '@reduxjs/toolkit';
 import { api, type ApiFavoriteList, type ApiFavoriteListEntry, type ChooseMethod } from '../../lib/api';
 import { syncWithFeedback } from '../syncHelper';
-import { mintLocalId } from '../../utils/resourceId';
+import { isDbId, mintLocalId } from '../../utils/resourceId';
 
 // ──────────────────────────────────────────────────────────────────
 // State shape
@@ -156,6 +156,14 @@ const emptyUser = (): UserState => ({
   notes:      savedGuest?.notes      ?? {},
 });
 
+// Guest restaurants exist only in this browser. If one survived sign-in,
+// search would match it and the user's pick would never reach the server.
+const dropGuestRestaurants = (state: UserInfoState): void => {
+  for (const id of Object.keys(state.customRestaurants)) {
+    if (!isDbId(id)) delete state.customRestaurants[id];
+  }
+};
+
 const initialState: UserInfoState = {
   user: emptyUser(),
   customRestaurants: savedGuest?.customRestaurants ?? {},
@@ -285,6 +293,7 @@ export const userInfoSlice = createSlice({
     // don't accidentally clear the address book.
     setUserData: (state, action: PayloadAction<Partial<UserState> & { id: number | null; email: string; username: string }>) => {
       const { id, email, username, addresses, flipCount, dietaryTags, favorites, options, accepted, archived, reviews } = action.payload;
+      if (id != null) dropGuestRestaurants(state);
       state.user = {
         ...state.user,
         id,
@@ -327,6 +336,7 @@ export const userInfoSlice = createSlice({
         state.user.accepted  = [];
         state.user.archived  = [];
         state.user.reviews   = {};
+        dropGuestRestaurants(state);
       }
     },
 
