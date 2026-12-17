@@ -1,5 +1,5 @@
 import { useState, useMemo, useRef, useEffect, useCallback, lazy, Suspense } from "react";
-import { useDispatch, useSelector } from "react-redux";
+import { useDispatch, useSelector, useStore } from "react-redux";
 import RestaurantDetailModal from "../components/RestaurantDetailModal";
 import { addUserOption, addCustomRestaurant } from "../redux/slices/userInfoSlice";
 import HeartWithKebab from "../components/HeartWithKebab";
@@ -29,6 +29,7 @@ import RestaurantCard from "../components/RestaurantCard";
 const NearbyMap = lazy(() => import("../components/NearbyMap"));
 import { buildAcceptedStats, formatLastChosen } from "../utils/acceptedStats";
 import { findCustomMatches } from "../utils/restaurantMatch";
+import { guestRestaurantFromPlace } from "../utils/guestRestaurant";
 import MatchSuggestionsBanner from "../components/MatchSuggestionsBanner";
 import { api } from "../lib/api";
 // Still imported for the filter UI (price chip selector, etc.) — the card
@@ -159,6 +160,10 @@ const EMPTY_DIETARY_TAGS = [];
 
 export default function SearchPage() {
   const dispatch = useDispatch();
+  // Read from the store when called: some handlers below are created once,
+  // before the session check finishes, and would keep a stale value.
+  const store = useStore();
+  const isGuest = () => store.getState().auth.status === 'unauthenticated';
   const currentUser = useCurrentUser();
   // Overture-index search (self-hosted open data). When on, nearby
   // searches hit /api/places-v2 — no Google spend, no 20-result cap.
@@ -331,6 +336,8 @@ export default function SearchPage() {
     // twice (or hovering then clicking) won't fire duplicate POSTs.
     // Replaces the eager "materialize-all-20-on-search" pass that was
     // wasting writes for results the user never opened.
+    // Guests have nothing to prefetch: their entries are made instantly.
+    if (isGuest()) return;
     const place = placesByIdRef.current.get(id);
     if (place) ensurePlaceMaterialized(place).catch(() => {});
   // eslint-disable-next-line react-hooks/exhaustive-deps -- ensurePlaceMaterialized is defined later in the function; refs make it safe to skip
@@ -704,6 +711,12 @@ export default function SearchPage() {
       if (cachedHasPhotos || !incomingHasPhotos) return existingId;
     }
 
+    if (isGuest()) {
+      const entry = guestRestaurantFromPlace(place);
+      dispatch(addCustomRestaurant(entry));
+      return entry.id;
+    }
+
     const inFlight = inFlightMaterializations.current.get(identity);
     if (inFlight) return inFlight;
 
@@ -830,7 +843,7 @@ export default function SearchPage() {
   };
 
   const handleAddPlacesRestaurant = async (place) => {
-    setAddingId(place.googlePlaceId);
+    setAddingId(placeIdentity(place));
     try {
       const id = await ensurePlaceMaterialized(place);
       dispatch(addUserOption(id));
@@ -1729,9 +1742,8 @@ export default function SearchPage() {
                       // Marker click → modal. Hover already kicked off
                       // materialization, so the modal usually opens instantly.
                       onMarkerClick={(place) => {
-                        const entry = Object.entries(customRestaurants)
-                          .find(([, r]) => r.googlePlaceId === place.googlePlaceId || r.name === place.name);
-                        if (entry) setDetailId(entry[0]);
+                        const existingId = customByPlaceId.get(placeIdentity(place)) ?? customByName.get(place.name);
+                        if (existingId) setDetailId(existingId);
                         else handleOpenPlaceDetail(place);
                       }}
                     />
