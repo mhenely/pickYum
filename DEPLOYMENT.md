@@ -75,7 +75,7 @@ boot than to serve a broken app.
 
 | Variable | Value | Without it |
 |---|---|---|
-| `TRUST_PROXY_HOPS` | `1` (confirm in 2.2) | All visitors share one rate limit, and the audit log records the proxy's address. |
+| `TRUST_PROXY_HOPS` | `2` (see 2.2) | All visitors share one rate limit, and the audit log records the proxy's address. |
 | `REDIS_URL` | from Railway Redis | Sessions stored in process memory, lost on restart. Multi-instance broken. |
 | `RESEND_API_KEY` | from Resend dashboard | Verify-email + password-reset emails silently no-op. |
 | `EMAIL_FROM` | `PickYum <noreply@pick-yum.com>` | Defaults to Resend sandbox address, which most providers flag as spam. |
@@ -104,16 +104,22 @@ boot than to serve a broken app.
 
 ### Checking `TRUST_PROXY_HOPS`
 
-Railway doesn't document how many proxy addresses it adds, so confirm the value once after deploying:
+Railway puts two proxies in front of the app, so the value is `2` (tested 2026-12-16). Railway doesn't document this, so check again if rate limiting misbehaves:
 
-1. Find your public IP address, then open `https://api.pick-yum.com/api/health` with a made-up address attached:
-   ```bash
-   curl -H 'X-Forwarded-For: 1.2.3.4' https://api.pick-yum.com/api/health
-   ```
-2. In the Railway logs, find that request and read its `x-forwarded-for` header.
-3. Count from the right to your real IP. If it is last, use `1`; second from last, use `2`.
+```bash
+for i in 1 2 3 4 5 6; do
+  curl -s -o /dev/null -D- -H "X-Forwarded-For: 198.51.100.$i" \
+    'https://api.pick-yum.com/api/places-v2/nearby?lat=45.5&lng=-122.6&radiusMeters=200' \
+    | grep -i '^ratelimit-remaining'
+done
+```
 
-If the Cloudflare record for `api` is ever switched to proxied (orange cloud), check again, because that adds another proxy.
+The number should drop by one each time.
+
+- **It jumps between two or more countdowns:** the value is too low, and visitors are sharing limits.
+- **It stays at 59:** the value is too high, and visitors can dodge limits with a forged address.
+
+Keep the Cloudflare record for `api` on **DNS only**. Proxying it adds another hop.
 
 ### 2.3 Custom domain
 
