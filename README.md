@@ -82,7 +82,7 @@ No API calls are made. All data is loaded from `src/tempData/` and lives in Redu
 | Doc | Purpose |
 |---|---|
 | [CLAUDE.md](CLAUDE.md) | Codebase guide — file conventions, Redux slices, server routes, auth flow. Start here when working in the code. |
-| [DEPLOYMENT.md](DEPLOYMENT.md) | Step-by-step for hosting on AWS Amplify (frontend) and ECR + App Runner (backend). |
+| [DEPLOYMENT.md](DEPLOYMENT.md) | Step-by-step for hosting on Cloudflare Pages (frontend) and Railway (backend). |
 | [MONETIZATION.md](MONETIZATION.md) | Forward-looking revenue strategy: premium subscription, affiliate links, restaurant claim & promote, sponsored placements. Technical requirements and recommended sequencing per path. |
 | [TODO.md](TODO.md) | Open feature/cleanup items. |
 

@@ -39,6 +39,8 @@ jobs:
       # The non-test steps below use the live postgres service. Tests
       # themselves don't actually connect (Prisma is mocked in unit tests).
       DATABASE_URL: postgresql://ci:ci@localhost:5432/ci
+      # schema.prisma's directUrl; `migrate deploy` fails without it.
+      DIRECT_URL: postgresql://ci:ci@localhost:5432/ci
       NODE_ENV: test
     steps:
       - uses: actions/checkout@v4
@@ -74,6 +76,9 @@ jobs:
       - run: npm ci
       - run: npx tsc --noEmit
       - run: npm test
-      # Run the same build Amplify will run — catches build-only TS errors
+      # Run the same build the frontend host will run — catches build-only TS errors
       # (tsconfig.app.json is stricter than tsconfig.json) before they reach prod.
+      # index.html uses this in a <link>, and the build fails if it's unset.
       - run: npm run build
+        env:
+          VITE_API_BASE_URL: https://api.pick-yum.com

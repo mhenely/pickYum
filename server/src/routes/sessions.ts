@@ -184,7 +184,17 @@ router.get('/:id/stream', async (req: Request, res: Response) => {
   res.write(`data: ${JSON.stringify(redactForClient(session))}\n\n`);
 
   registerClient(session.id, res);
-  req.on('close', () => unregisterClient(session.id, res));
+
+  // Hosts drop connections that go quiet (Railway: 5 minutes), which is
+  // easy to hit while a group is deciding. Same 25s as notifications.
+  const heartbeat = setInterval(() => {
+    try { res.write(': ping\n\n'); } catch { /* connection already closed */ }
+  }, 25_000);
+
+  req.on('close', () => {
+    clearInterval(heartbeat);
+    unregisterClient(session.id, res);
+  });
 });
 
 // Reject names that would clobber Object prototype keys when used as voter map keys.

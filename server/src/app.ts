@@ -28,9 +28,11 @@ import healthRoutes from './routes/health';
 import flagsRoutes from './routes/flags';
 import notificationsRoutes from './routes/notifications';
 import adminRoutes from './routes/admin';
+import { trustProxyHops } from './lib/trustProxy';
 
 export function createApp() {
   const app = express();
+  app.set('trust proxy', trustProxyHops());
 
   // Per-request structured logger; auto-correlates logs by request id.
   // Stays quiet on the SSE stream (otherwise every keepalive logs).

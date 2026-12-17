@@ -1174,6 +1174,10 @@ const GroupSessionPage = () => {
     });
 
     es.onerror = () => {
+      // A dropped connection is normal (Railway ends every request at 15
+      // minutes). The browser reconnects by itself and the server resends
+      // the full session, so only give up once it has stopped retrying.
+      if (es.readyState !== EventSource.CLOSED) return;
       setFetchError('Lost connection to session');
       es.close();
     };

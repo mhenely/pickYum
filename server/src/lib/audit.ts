@@ -35,7 +35,7 @@ export interface AuditEntry {
 }
 
 // Extracts a best-effort IP from the request. Express's `req.ip` already
-// respects `app.set('trust proxy', ...)` so behind App Runner / CloudFront
+// respects `app.set('trust proxy', ...)` (TRUST_PROXY_HOPS) so behind Railway
 // it sees the real client IP. Falls back to socket.remoteAddress when
 // req.ip is undefined (shouldn't happen in our setup, but cheap defense).
 function extractIp(req?: Request): string | null {
