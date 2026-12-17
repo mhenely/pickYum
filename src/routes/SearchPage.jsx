@@ -744,33 +744,46 @@ export default function SearchPage() {
         lng: place.lng ?? undefined,
       });
       const id = String(restaurant.id);
+      // Server-response-first mapping: for a find-or-create that hit an
+      // EXISTING row (possibly already Google-enriched), the server's
+      // values are strictly richer than the search result's — v2
+      // (Overture) results carry null rating/price until enrichment,
+      // and building redux from `place` alone was wiping enriched data
+      // back to nulls on every materialize.
       dispatch(addCustomRestaurant({
         id,
         data: {
-          name: place.name,
-          type: place.cuisineType ?? 'Restaurant',
-          price: place.priceLevel ?? 1,
-          rating: place.googleRating ?? null,
-          ratingCount: place.ratingCount ?? null,
+          name: restaurant.name ?? place.name,
+          type: restaurant.cuisineType ?? place.cuisineType ?? 'Restaurant',
+          // No `?? 1` fallback: unknown price must stay null — labeling
+          // every unenriched Overture place "$" corrupted the saved-grid
+          // price filter.
+          price: restaurant.priceLevel ?? place.priceLevel ?? null,
+          rating: restaurant.googleRating != null ? Number(restaurant.googleRating) : (place.googleRating ?? null),
+          ratingCount: restaurant.ratingCount ?? place.ratingCount ?? null,
           // Mirrored so Compare/Choose cards (which pull from
           // customRestaurants) show the address line just like the
           // Search-nearby card does. Empty string fallback keeps the
           // shape consistent — the card already handles missing values.
-          address: place.address ?? null,
+          address: restaurant.address ?? place.address ?? null,
           // hours stays null at materialize time (we use the structured
           // regularOpeningHours field instead — see below). Phone +
           // website now ride along on the nearby search response so we
           // can store them immediately; null fallback covers places
           // that don't have them in Google's data. Cards and modals do
           // truthiness checks, so null cleanly hides missing rows.
-          hours:   null,
-          phone:   place.phone   ?? null,
-          website: place.website ?? null,
+          hours:   restaurant.hours ?? null,
+          phone:   restaurant.phone   ?? place.phone   ?? null,
+          website: restaurant.website ?? place.website ?? null,
           takeout: place.takeout,
           delivery: place.delivery,
-          googlePlaceId: place.googlePlaceId,
-          lat: place.lat ?? null,
-          lng: place.lng ?? null,
+          googlePlaceId: restaurant.googlePlaceId ?? place.googlePlaceId ?? null,
+          // Overture identity mirrored into redux — customByPlaceId
+          // indexes on it, and without it every card click re-ran the
+          // materialize POST and saved-state matching never engaged.
+          overtureId: restaurant.overtureId ?? place.overtureId ?? null,
+          lat: restaurant.lat ?? place.lat ?? null,
+          lng: restaurant.lng ?? place.lng ?? null,
           // Mirror photo data into the Redux store too so cards pull
           // from the same shape regardless of where they're rendered.
           // Source the photos from the server's response, not from
@@ -786,7 +799,7 @@ export default function SearchPage() {
           // Structured hours mirrored so the detail modal can render
           // the weekly table + open-now badge immediately without
           // re-fetching from the server.
-          regularOpeningHours: place.regularOpeningHours ?? null,
+          regularOpeningHours: restaurant.regularOpeningHours ?? place.regularOpeningHours ?? null,
         },
       }));
       return id;
@@ -918,7 +931,12 @@ export default function SearchPage() {
       return nearbyResults.filter((p) => {
         if (query && !p.name.toLowerCase().startsWith(query.toLowerCase())) return false;
         if (normalizedCuisineFilter && normalizeCuisine(p.cuisineType) !== normalizedCuisineFilter) return false;
-        if (filters.size > 0 && !filters.has(p.priceLevel)) return false;
+        // Price: explicit-mismatch semantics, mirroring delivery/takeout
+        // below. v2 (Overture) rows have null priceLevel until a user
+        // opens them (Google enrichment) — the old strict check nuked
+        // the ENTIRE result list the moment any price pill was active.
+        // Known prices filter exactly; unknowns pass through.
+        if (filters.size > 0 && p.priceLevel != null && !filters.has(p.priceLevel)) return false;
         if (!openAtTime && openNowFilter && p.openNow === false) return false;
         // Delivery/takeout: explicit-false semantics. Fresh search
         // results no longer carry these fields (dropped from the
@@ -1573,6 +1591,26 @@ export default function SearchPage() {
                   {pagedNearby.map((place) => {
                     const placeId = placeIdentity(place);
                     const { name } = place;
+                    // Enrichment overlay: once a place is materialized
+                    // (and possibly Google-enriched via the modal), its
+                    // redux row carries rating/price/photos the raw v2
+                    // search result lacks. Cards render the merged view
+                    // so enrichment is visible in the grid, not only
+                    // inside the modal.
+                    const enrichedRow = customByPlaceId.get(placeId)
+                      ? customRestaurants[customByPlaceId.get(placeId)]
+                      : null;
+                    const displayPlace = enrichedRow ? {
+                      ...place,
+                      googleRating: enrichedRow.rating ?? place.googleRating,
+                      ratingCount: enrichedRow.ratingCount ?? place.ratingCount,
+                      priceLevel: enrichedRow.price ?? place.priceLevel,
+                      phone: enrichedRow.phone ?? place.phone,
+                      website: enrichedRow.website ?? place.website,
+                      photos: (Array.isArray(enrichedRow.photos) && enrichedRow.photos.length > 0)
+                        ? enrichedRow.photos : place.photos,
+                      regularOpeningHours: enrichedRow.regularOpeningHours ?? place.regularOpeningHours,
+                    } : place;
 
                     // Match a freshly-fetched Place against the local customRestaurants
                     // cache so the card can be clickable (open detail) when the row
@@ -1592,7 +1630,7 @@ export default function SearchPage() {
                         // now tolerates `id` without `restaurantMap` and
                         // falls through to `data` as expected.
                         id={placeId}
-                        data={place}
+                        data={displayPlace}
                         size="md"
                         // Whole-card click is per-row state (existingId
                         // branch), so this one stays an inline closure.
