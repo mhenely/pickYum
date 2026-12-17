@@ -2,6 +2,7 @@ import {
   isFoodCategory,
   isFoodPlace,
   cuisineLabel,
+  cuisineSearchSlugs,
   transformOvertureFeature,
   haversineKm,
   bboxForRadius,
@@ -185,6 +186,57 @@ describe('transformOvertureFeature', () => {
       locality: 'Portland',
       phone: '+15035551234',
     });
+  });
+});
+
+describe('transformOvertureFeature (2026-09+ schema, no `categories`)', () => {
+  function currentFeature(taxonomy: unknown, extra: object = {}) {
+    const f = feature();
+    const { categories: _removed, ...properties } = f.properties;
+    return { ...f, properties: { ...properties, taxonomy, ...extra } };
+  }
+  const sushi = {
+    primary: 'sushi_restaurant',
+    hierarchy: ['food_and_drink', 'restaurant', 'asian_restaurant', 'east_asian_restaurant', 'japanese_restaurant', 'sushi_restaurant'],
+    alternates: ['seafood_restaurant'],
+  };
+
+  it('reads the category from taxonomy and keeps alternates + parents searchable', () => {
+    expect(transformOvertureFeature(currentFeature(sushi))).toMatchObject({
+      categoryPrimary: 'sushi_restaurant',
+      categories: ['seafood_restaurant', 'restaurant', 'asian_restaurant', 'east_asian_restaurant', 'japanese_restaurant'],
+    });
+  });
+
+  it('does not tag pizza places as Mediterranean', () => {
+    const row = transformOvertureFeature(currentFeature({
+      primary: 'pizza_restaurant',
+      hierarchy: ['food_and_drink', 'restaurant', 'european_restaurant', 'mediterranean_restaurant', 'italian_restaurant', 'pizza_restaurant'],
+      alternates: null,
+    }));
+    expect(row?.categories).toEqual(['restaurant', 'european_restaurant', 'italian_restaurant']);
+  });
+
+  it('skips closed places even when confidence is high', () => {
+    for (const status of ['permanently_closed', 'temporarily_closed']) {
+      expect(transformOvertureFeature(currentFeature(sushi, { operating_status: status, confidence: 0.95 }))).toBeNull();
+    }
+    for (const status of ['open', null]) {
+      expect(transformOvertureFeature(currentFeature(sushi, { operating_status: status }))).not.toBeNull();
+    }
+  });
+
+  it('normalizes ISO region codes', () => {
+    const row = transformOvertureFeature(currentFeature(sushi, { addresses: [{ region: 'US-OR' }] }));
+    expect(row?.region).toBe('OR');
+  });
+});
+
+describe('cuisineSearchSlugs', () => {
+  it('adds Overture equivalents, and passes unmapped slugs through', () => {
+    expect(cuisineSearchSlugs('steak_house')).toEqual(['steak_house', 'steakhouse']);
+    expect(cuisineSearchSlugs('thai_restaurant')).toEqual(['thai_restaurant']);
+    expect(cuisineSearchSlugs('constructor')).toEqual(['constructor']);
   });
 });
 

@@ -126,9 +126,22 @@ describe('GET /api/places-v2/nearby', () => {
     expect(where.AND).toHaveLength(2);
     expect(where.AND[0].OR).toEqual([{ confidence: null }, { confidence: { gte: 0.4 } }]);
     expect(where.AND[1].OR).toEqual([
-      { categoryPrimary: 'pizza_restaurant' },
-      { categories: { has: 'pizza_restaurant' } },
+      { categoryPrimary: { in: ['pizza_restaurant'] } },
+      { categories: { hasSome: ['pizza_restaurant'] } },
     ]);
+  });
+
+  it('translates Google cuisine slugs to their Overture equivalents', async () => {
+    (mockPrisma.openPlace.findMany as jest.Mock).mockResolvedValue([]);
+
+    await request(buildApp())
+      .get('/api/places-v2/nearby?lat=45.52&lng=-122.68&radiusMeters=8047&cuisineType=hamburger_restaurant')
+      .set('Cookie', authCookie());
+
+    const where = (mockPrisma.openPlace.findMany as jest.Mock).mock.calls[0][0].where;
+    expect(where.AND[1].OR[0]).toEqual({
+      categoryPrimary: { in: ['hamburger_restaurant', 'burger_restaurant'] },
+    });
   });
 
   it('reports truncation when more than MAX_RESULTS places match', async () => {

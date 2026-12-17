@@ -24,7 +24,7 @@ import { Router, Request, Response } from 'express';
 import rateLimit from 'express-rate-limit';
 import prisma from '../lib/prisma';
 import { trackGoogleCall } from '../lib/apiUsage';
-import { haversineKm, bboxForRadius, cuisineLabel } from '../lib/overture';
+import { haversineKm, bboxForRadius, cuisineLabel, cuisineSearchSlugs } from '../lib/overture';
 
 const router = Router();
 
@@ -132,7 +132,8 @@ router.get('/nearby', async (req: Request, res: Response) => {
     andFilters.push({ OR: [{ confidence: null }, { confidence: { gte: minConfidence } }] });
   }
   if (cuisineType) {
-    andFilters.push({ OR: [{ categoryPrimary: cuisineType }, { categories: { has: cuisineType } }] });
+    const slugs = cuisineSearchSlugs(cuisineType);
+    andFilters.push({ OR: [{ categoryPrimary: { in: slugs } }, { categories: { hasSome: slugs } }] });
   }
   const candidates = await prisma.openPlace.findMany({
     where: {
